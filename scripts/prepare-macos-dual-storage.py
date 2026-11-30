@@ -7,7 +7,7 @@ import subprocess
 import tomllib
 
 
-DEVICE_REV = '993f6bdd2c0eb01181f69a25a302eb6eed1e4059'
+DEVICE_REV = '9a69dc2de2a8aade744b2187693e9c69c03625a0'
 UFS_REV = '02a67a796f0ce193e48ad7a6de286db0ac256793'
 OS = 'macos-27.3-26C5035r'
 PARTITION = 'unixnu'
