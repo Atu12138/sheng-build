@@ -6,7 +6,7 @@ on:
       core_ref:
         description: UniXNU core branch or commit
         type: string
-        default: 144f5ce0f978537602836a3fbdfcc08ed677426f
+        default: 7c5554316841b2d8ab620e801973c320df6f6ca8
       root_storage:
         description: Build the userdata root image
         type: boolean
@@ -258,7 +258,7 @@ jobs:
           manifest = json.loads((target / 'package.manifest.json').read_text())
           revisions = manifest['revisions']
           assert revisions['driver:Adreno740'] == '18384cb4f5ed73538c05c16ee5e66b8015f39028'
-          assert revisions['driver:AdrenoMetal'] == '401a23fe907da922bbab72b0ffb5d1fbb497e7f3'
+          assert revisions['driver:AdrenoMetal'] == 'a4f768f65f08cd7c1b1e33588a1d600774641049'
           assert manifest['runtime']['data_volume_uuid'].upper() == '8C6BD031-9218-4FE6-9055-BDA9AED1D0EA'
           records = dict(device='9a69dc2de2a8aade744b2187693e9c69c03625a0', core=revisions['package:main'], firmware='8156d2e54a9f57818dc8b415a1a7dc28ad9ba4be', memory_guard=matches, target_ddr_gib=12, root_partition='unixnu', target_partition_gib=64, data_gib=40, bootstrap_4k_pages=24, root_disk_reused=True, root_signing_key_sha256=installed['public_key_sha256'], hardware_tested=False)
           (target / 'upgrade-verification.json').write_text(json.dumps(records, indent=2)+'\n')
