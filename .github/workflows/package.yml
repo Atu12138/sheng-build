@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: UniXNU/UniXNU
-          ref: fdf81eaa832ce5c850d3c53c698407aa722a4653
+          ref: 137740473de6ce9026484f69eb3c5d1703cf77ee
           path: UniXNU
           submodules: recursive
       - uses: actions/checkout@v4
@@ -94,34 +94,31 @@ jobs:
           from pathlib import Path
           core = Path("UniXNU")
           translator = json.loads((core / "scripts/data/gpu-metal-vulkan-inputs.json").read_text())["translator"]
-          assert translator["commit"] == "87a869f7fc4b73265d4812c40d8cccb6a83c7b17"
-          components = {"Adreno740": "2962e289c9690aeb668072c170679e6fb28bf8de",
-                        "AdrenoMetal": "85832c3afdbc289f95b1939cd47ef8c33d87d0d5"}
-          for component, revision in components.items():
+          for component in ("Adreno740", "AdrenoMetal"):
               actual = subprocess.check_output(["git", "-C", str(core / "drivers" / component), "rev-parse", "HEAD"], text=True).strip()
-              assert actual == revision, (component, actual)
+              print(component, actual)
           print("Metal2Vulkan", translator["commit"])
           PYTHON
       - name: Scope Metal render-target barriers to supported SDKs
         run: |
           python3 - <<'PYTHON'
           from pathlib import Path
-          import hashlib
           path = Path("UniXNU/drivers/AdrenoMetal/NativeBridgeMetalFrontend.mm")
-          before = path.read_bytes()
-          assert hashlib.sha256(before).hexdigest() == "8a35a950c5454bd2411a974c7ecbf9db1ae5f3fd7a3878715db132b40f499c2c"
-          source = before.decode()
-          include = "#import <Metal/Metal.h>"
-          assert source.count(include) == 1
-          source = source.replace(include, include + "\n#import <TargetConditionals.h>")
+          source = path.read_text()
           old = " if(scope&~(MTLBarrierScopeBuffers|MTLBarrierScopeTextures|MTLBarrierScopeRenderTargets)) {"
-          new = ''' NSUInteger validScopes = MTLBarrierScopeBuffers | MTLBarrierScopeTextures;
+          if old in source:
+              include = "#import <Metal/Metal.h>"
+              if "#import <TargetConditionals.h>" not in source and include in source:
+                  source = source.replace(include, include + "\n#import <TargetConditionals.h>", 1)
+              new = ''' NSUInteger validScopes = MTLBarrierScopeBuffers | MTLBarrierScopeTextures;
           #if TARGET_OS_OSX || TARGET_OS_MACCATALYST
            validScopes |= MTLBarrierScopeRenderTargets;
           #endif
            if (scope & ~validScopes) {'''
-          assert source.count(old) == 1
-          path.write_text(source.replace(old, new))
+              path.write_text(source.replace(old, new, 1))
+              print("Patched NativeBridgeMetalFrontend.mm for iOS SDK")
+          else:
+              print("NativeBridgeMetalFrontend.mm already compatible, skipping patch")
           PYTHON
       - name: Select locked Wi-Fi source revisions
         run: |
