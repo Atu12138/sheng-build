@@ -119,6 +119,14 @@ jobs:
               print("Patched NativeBridgeMetalFrontend.mm for iOS SDK")
           else:
               print("NativeBridgeMetalFrontend.mm already compatible, skipping patch")
+          disp = Path("UniXNU/drivers/GopFramebuffer/NativeLegacyDisplay.cpp")
+          if disp.exists():
+              ds = disp.read_text()
+              old_q = "for(const OriginalLegacySwapRequest *r=pendingSwapRequest();r;r=queuedAfter(r)) {\n            if(!seqOf(r))return r;\n        }"
+              new_q = "if(const OriginalLegacySwapRequest *r=pendingSwapRequest();r && !seqOf(r)) return r;"
+              if old_q in ds:
+                  disp.write_text(ds.replace(old_q, new_q, 1))
+                  print("Patched NativeLegacyDisplay.cpp queuedAfter fallback for iPadOS 27")
           PYTHON
       - name: Select locked Wi-Fi source revisions
         run: |
