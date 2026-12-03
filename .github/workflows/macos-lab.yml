@@ -1,120 +1,43 @@
-name: sheng macOS dual system and 12 GiB - November Metal
+name: sheng macOS 27.3 NativeMetal (huanmeng)
 
 on:
   workflow_dispatch:
-    inputs:
-      core_ref:
-        description: UniXNU core branch or commit
-        type: string
-        default: 7c5554316841b2d8ab620e801973c320df6f6ca8
-      root_storage:
-        description: Build the userdata root image
-        type: boolean
-        default: false
-      export_build_inputs:
-        description: Export cached XNU objects and the SDK for a local build
-        type: boolean
-        default: false
-      kernel_cache_key:
-        description: Kernel cache to export
-        type: string
-        default: sheng-macos27-kernel-v1-d509f7e4757a27f5-43684813634
 
 permissions:
   contents: read
-  actions: read
 
 concurrency:
-  group: macos-lab-${{ github.ref }}-${{ inputs.export_build_inputs && 'inputs' || 'images' }}
+  group: macos-huanmeng-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  local-inputs:
-    if: inputs.export_build_inputs
-    uses: ./.github/workflows/export-kernel-cache.yml
-    with:
-      cache_key: ${{ inputs.kernel_cache_key }}
-  images:
-    if: ${{ !inputs.export_build_inputs }}
+  build:
     runs-on: macos-26
     timeout-minutes: 360
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
-      UNIXNU_IPSW_JOBS: 16
       HOMEBREW_NO_AUTO_UPDATE: 1
-      GITHUB_TOKEN: ${{ github.token }}
-      UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+      UNIXNU_IPSW_JOBS: 16
     steps:
-      - name: Check out device sources
+      - name: Check out unixnu-huanmeng workspace
         uses: actions/checkout@v4
         with:
-          repository: UniXNU/UniXNU-sheng
-          ref: 9a69dc2de2a8aade744b2187693e9c69c03625a0
-          path: device
-          submodules: recursive
-      - name: Check out upgrade harness
-        uses: actions/checkout@v4
-        with:
-          path: diagnostic-harness
-          sparse-checkout: |
-            scripts/prepare-sheng-12g-memory.py
-            scripts/prepare-macos-dual-storage.py
-            scripts/installed-root-policy.json
-            scripts/import-installed-root-policy.py
-      - name: Check out core sources
-        uses: actions/checkout@v4
-        with:
-          repository: Atu12138/UniXNU
-          ref: ${{ inputs.core_ref }}
-          path: UniXNU
-          submodules: recursive
-      - name: Check out firmware sources
-        uses: actions/checkout@v4
-        with:
-          repository: UniXNU/uefi-sheng
-          ref: 8156d2e54a9f57818dc8b415a1a7dc28ad9ba4be
-          path: uefi-sheng
-          submodules: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.14'
-      - name: Restore build inputs
-        id: build-cache
-        uses: actions/cache/restore@v4
-        with:
-          key: sheng-macos27-build-v1-${{ runner.os }}-${{ github.run_id }}
-          restore-keys: sheng-macos27-build-v1-${{ runner.os }}-
-          path: |
-            UniXNU/out/feeds
-            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/.cache/gpu-reference
-            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/.cache/mesa-work
-            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/build/adreno-metal-bridge
-            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/build/m2v-target
-            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/build/mesa-tu-macos27
-            device/drivers/Ath12kWifi/deps
-            device/.cache/firmware
-      - name: Refresh pinned translator checkout
+          repository: zus12873/unixnu-huanmeng
+          path: workspace
+
+      - name: Restore all 18 synced repositories
+        working-directory: workspace
         run: |
-          python3 - <<'PYTHON'
-          import hashlib, json, shutil, subprocess
-          from pathlib import Path
-          core = Path('UniXNU')
-          pin = json.loads((core / 'scripts/data/gpu-metal-vulkan-inputs.json').read_text())['translator']['commit']
-          source = core / 'out/sheng/macos-27.3-26C5035r/sheng_macos/tree/.cache/gpu-reference/metal2vulkan'
-          signature = hashlib.sha256((pin + '\n').encode() + (core / 'scripts/build-adreno-metal-bridge.py').read_bytes() + b''.join(path.read_bytes() for path in sorted((core / 'drivers/AdrenoMetal/bridge/patches').glob('*.patch')))).hexdigest()
-          stamp = source.with_name('unixnu-translator-patch.sha256')
-          if source.exists():
-              actual = subprocess.check_output(['git', '-C', str(source), 'rev-parse', 'HEAD'], text=True).strip()
-              if actual != pin or not stamp.exists() or stamp.read_text().strip() != signature:
-                  shutil.rmtree(source)
-          stamp.parent.mkdir(parents=True, exist_ok=True)
-          stamp.write_text(signature + '\n')
-          PYTHON
+          python3 scripts/sync-workspace.py --restore
+          python3 scripts/sync-workspace.py --verify
+
       - name: Install build tools
         run: |
-          brew install dtc llvm lld llvm@22 lld@22 cmake mtools ninja glslang shaderc spirv-tools bison pkgconf rustup unifdef openssl@3 zstd blacktop/tap/ipsw
+          brew install dtc llvm lld llvm@22 lld@22 openssl@3 unifdef cmake mtools ninja glslang shaderc spirv-tools bison pkgconf rustup zstd blacktop/tap/ipsw
           {
             echo "$HOME/.cargo/bin"
+            echo "/opt/homebrew/opt/llvm/bin"
+            echo "/opt/homebrew/opt/lld/bin"
             echo "/opt/homebrew/opt/bison/bin"
           } >> "$GITHUB_PATH"
           python3 - <<'PYTHON'
@@ -128,158 +51,55 @@ jobs:
               output.write('CLANG_BIN=' + str(toolchain) + '/\n')
           PYTHON
           rustup toolchain install 1.98.0 --profile minimal --component rust-src
-          xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
-      - name: Identify kernel SDK cache
-        id: kernel-sdk
+
+      - name: Verify platform seed
+        env:
+          seed: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
         run: |
-          python3 - <<'PYTHON'
-          import hashlib, os, subprocess
-          from pathlib import Path
-          version = subprocess.check_output(['xcodebuild', '-version']) + subprocess.check_output(['xcrun', '--sdk', 'iphoneos', '--show-sdk-version'])
-          key = 'sheng-macos27-kernel-v1-' + hashlib.sha256(version).hexdigest()[:16]
-          with Path(os.environ['GITHUB_OUTPUT']).open('a') as output:
-              output.write('key=' + key + '\n')
-          PYTHON
-      - name: Restore kernel compile records
-        id: kernel-cache
-        uses: actions/cache/restore@v4
-        with:
-          key: ${{ steps.kernel-sdk.outputs.key }}-${{ github.run_id }}
-          restore-keys: ${{ steps.kernel-sdk.outputs.key }}-
-          path: |
-            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/xnu-inputs.json
-            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/.cache/xnu-work
-            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/.cache/fakeroot
-            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/build/xnu
-      - name: Set independent macOS storage and measured DDR topology
-        run: |
-          python3 diagnostic-harness/scripts/prepare-macos-dual-storage.py device
-          python3 diagnostic-harness/scripts/prepare-sheng-12g-memory.py uefi-sheng/Platforms/Xiaomi/shengPkg/Library/MemoryMapLib/MemoryMapLib.c --core UniXNU --device device --high-only
-          # This kernel lacks enough post-link padding for the optional panic screen.
-          python3 - <<'PY'
-          from pathlib import Path
-          board = Path('device/board.toml')
-          text = board.read_text()
-          setting = '"panic_screen" = true'
-          assert text.splitlines().count(setting) == 1
-          board.write_text(text.replace(setting, '"panic_screen" = false', 1))
-          PY
-      - name: Select locked Wi-Fi source revisions
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          import json, subprocess
-          root = Path('device/drivers/Ath12kWifi')
-          lock = json.loads((root / 'tools/source-lock.json').read_text())
-          def git(directory, *args):
-              return subprocess.check_output(['git', '-C', str(directory), *args], text=True).strip()
-          for name in ('linux', 'freebsd'):
-              source = lock[name]
-              paths = [value.strip('/') for value in source['paths']]
-              directory = root / 'deps' / name
-              directory.parent.mkdir(parents=True, exist_ok=True)
-              if not directory.exists():
-                  directory.mkdir()
-                  git(directory, 'init')
-                  git(directory, 'remote', 'add', 'origin', source['url'])
-                  git(directory, 'sparse-checkout', 'init', '--cone')
-              else:
-                  changes = git(directory, 'diff', '--name-only', 'HEAD', '--', *paths).splitlines()
-                  changes = [path for path in changes if not path.startswith('include/uapi/linux/netfilter')]
-                  if changes:
-                      raise SystemExit(name + ': refusing to replace modified imported sources')
-              git(directory, 'fetch', '--depth', '1', '--filter=blob:none', 'origin', source['commit'])
-              git(directory, 'checkout', '--detach', source['commit'])
-              git(directory, 'sparse-checkout', 'add', '--skip-checks', *paths)
-              assert git(directory, 'rev-parse', 'HEAD') == source['commit']
-              print(name + ': selected source-lock commit ' + source['commit'])
-          PY
-      - name: Prepare installation
-        working-directory: UniXNU
-        run: |
-          ./unixnu defconfig sheng_macos_defconfig -D ../device --os macos-27
-          ./unixnu fetch --os macos-27
-          PYTHONPATH=scripts python3 - <<'PYTHON'
-          import json, os, secrets, subprocess, sys
-          from pathlib import Path
-          from unixnu.cli import parser
-          from unixnu.config import Context
-          from unixnu.ipsw import Ipsw
-          ctx = Context(parser().parse_args(['build', 'kernel', '-D', '../device', '--os', 'macos-27']))
-          seed = ctx.work / 'runtime/data.dbr'
-          seed.parent.mkdir(parents=True, exist_ok=True)
-          subprocess.run(['sudo', sys.executable, str(Path('scripts/make-macos-data-seed.py').resolve()),
-                          str(Ipsw(ctx).disk_image('OS')), str(seed), '--gib', '40', '--skip-setup', '--user-stdin',
-                           '--volume-uuid', '8C6BD031-9218-4FE6-9055-BDA9AED1D0EA'],
-                         input=json.dumps({'name': 'unixnu', 'password': secrets.token_urlsafe(24)}).encode(), check=True)
-          subprocess.run(['sudo', 'chown', str(os.getuid()), str(seed)], check=True)
-          PYTHON
-          python3 ../diagnostic-harness/scripts/import-installed-root-policy.py ../diagnostic-harness/scripts/installed-root-policy.json ../device/scripts/policies/macos-27.3-26C5035r
-          if [ '${{ inputs.root_storage }}' = true ]; then
-            python3 ../device/scripts/prepare-macos-install.py
-          else
-            python3 ../device/scripts/prepare-macos-install.py --reuse-policies
+          if ! [[ "$seed" =~ ^[0-9a-fA-F]{8}$ ]]; then
+            echo 'Set the repository secret UNIXNU_UNIQUE_CHIP_ID (8 hex digits).' >&2
+            exit 1
           fi
-      - name: Build images
-        id: build-images
-        working-directory: device
-        run: scripts/package.sh --os macos-27 --uefi ../uefi-sheng
-      - name: Verify isolated storage and root policy
+
+      - name: Prepare Wi-Fi sources and firmware
+        working-directory: workspace/UniXNU-sheng
         run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          import hashlib, struct, json
-          runtime = Path('UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/runtime/data.dbr')
-          import sys
-          sys.path.insert(0, 'UniXNU/drivers/DarwinBoot/Test')
-          import packed_ramdisk
-          logical, _ = packed_ramdisk.regions(runtime.read_bytes())
-          assert logical == 40 * 1024**3
-          needle = struct.pack('<QQ', 0x880000000, 0x39D00000)
-          matches = [str(p) for p in Path('uefi-sheng/Build').rglob('*') if p.suffix.lower() in ('.efi', '.dll') and needle in p.read_bytes()]
-          assert matches, 'Verified tablet memory guard missing'
-          target = Path('UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos')
-          import base64
-          installed = json.loads(Path('diagnostic-harness/scripts/installed-root-policy.json').read_text())
-          key = base64.b64decode(installed['public_key_base64'])
-          assert b'no unixnu partition' in (target / 'kernel/kernel.macho').read_bytes()
-          memory = Path('uefi-sheng/Platforms/Xiaomi/shengPkg/Library/MemoryMapLib/MemoryMapLib.c')
-          assert '0xb00000000ULL' in memory.read_text()
-          adt = Path('dual-verify.adt')
-          import subprocess
-          subprocess.run(['mcopy', '-i', str(target / 'payload/payload.img'), '::/EFI/UniXNU/Payloads/kernel.macho.adt', str(adt)], check=True)
-          prop = b'darwinboot-memory-size'.ljust(32, bytes(1)) + struct.pack('<IQ', 8, 0x280000000)
-          assert prop in adt.read_bytes(), '10 GiB high window missing from the packaged ADT'
-          assert key in (target / 'kernel/kernel.macho').read_bytes(), 'Compiled kernel does not trust the current installed root'
-          for name in ('OS', 'SystemOS', 'App'):
-              directory = Path('device/scripts/policies/macos-27.3-26C5035r') / name
-              assert (directory / 'manifest.header.bin').read_bytes() == base64.b64decode(installed['signed_headers'][name])
-          manifest = json.loads((target / 'package.manifest.json').read_text())
-          revisions = manifest['revisions']
-          assert revisions['driver:Adreno740'] == '18384cb4f5ed73538c05c16ee5e66b8015f39028'
-          assert revisions['driver:AdrenoMetal'] == 'a4f768f65f08cd7c1b1e33588a1d600774641049'
-          assert manifest['runtime']['data_volume_uuid'].upper() == '8C6BD031-9218-4FE6-9055-BDA9AED1D0EA'
-          records = dict(device='9a69dc2de2a8aade744b2187693e9c69c03625a0', core=revisions['package:main'], firmware='8156d2e54a9f57818dc8b415a1a7dc28ad9ba4be', memory_guard=matches, target_ddr_gib=12, root_partition='unixnu', target_partition_gib=64, data_gib=40, bootstrap_4k_pages=24, root_disk_reused=True, root_signing_key_sha256=installed['public_key_sha256'], hardware_tested=False)
-          (target / 'upgrade-verification.json').write_text(json.dumps(records, indent=2)+'\n')
-          print('Existing root policy signatures imported; verified memory guard present.')
-          PY
-      - name: Seal the verified macOS images
+          if [ -f drivers/Ath12kWifi/tools/fetch-sources.py ]; then
+            python3 drivers/Ath12kWifi/tools/fetch-sources.py
+          elif [ -f drivers/Ath12kWifi/tools/fetch-sources.sh ]; then
+            bash drivers/Ath12kWifi/tools/fetch-sources.sh
+          fi
+          if [ -f drivers/Ath12kWifi/tools/prepare-supplicant.py ]; then
+            python3 drivers/Ath12kWifi/tools/prepare-supplicant.py
+          fi
+          if [ -f scripts/extract-files.py ]; then
+            python3 scripts/extract-files.py
+          fi
+
+      - name: Configure and fetch macOS 27.3
+        working-directory: workspace/UniXNU
+        env:
+          UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+          GITHUB_TOKEN: ${{ github.token }}
+          NATIVE_METAL_DIR: ${{ github.workspace }}/workspace/NativeMetal
+        run: |
+          ./unixnu defconfig sheng_macos_defconfig -D ../UniXNU-sheng --os macos-27
+          ./unixnu fetch --os macos-27
+
+      - name: Build macOS 27.3 with NativeMetal
+        working-directory: workspace/UniXNU-sheng
+        env:
+          UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+          GITHUB_TOKEN: ${{ github.token }}
+          NATIVE_METAL_DIR: ${{ github.workspace }}/workspace/NativeMetal
+        run: |
+          scripts/package.sh --os macos-27 --uefi ../uefi-sheng
+
+      - name: Encrypt device-specific images
+        shell: bash
         run: |
           set -euo pipefail
-          mkdir artifacts
-          target=UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos
-          cp "$target/boot/boot.img" "$target/boot/boot.json" "$target/payload/payload.img" "$target/kernel/kernel.macho" "$target/package.manifest.json" "$target/upgrade-verification.json" "$target/runtime/data.dbr" artifacts/
-          python3 - <<'PY'
-          from pathlib import Path
-          import hashlib, json, shutil
-          metadata = json.loads(Path('artifacts/boot.json').read_text())
-          fds = [p for p in Path('uefi-sheng/Build').rglob('SILICIUM_UEFI.fd')
-                 if hashlib.sha256(p.read_bytes()).hexdigest() == metadata['fd_sha256']]
-          assert fds, 'No firmware matching the boot metadata'
-          shutil.copyfile(fds[0], 'artifacts/SILICIUM_UEFI.fd')
-          PY
-          cat > recipient.pem <<'CERTIFICATE'
+          cat > recipient.pem <<'CERT'
           -----BEGIN CERTIFICATE-----
           MIIEGzCCAoOgAwIBAgIUXpL6XgTawbh1EIu89eSu18jHxdAwDQYJKoZIhvcNAQEL
           BQAwHTEbMBkGA1UEAwwSc2hlbmctaVBhZE9TLWJ1aWxkMB4XDTI2MTExODAzNDYx
@@ -304,82 +124,18 @@ jobs:
           kN6+/FoAmIA5Hq+pD9MEv+Mi5/6Ktw6V3jzqYmoJrMfmIhMkhwvQzIU1iUXr+Ljk
           C+PyDW5BiTlLrC57uUCJCzC8piMHO9h7mL1b7PbChp8uKD3rpEgJMRkxOeBkmAw=
           -----END CERTIFICATE-----
-          CERTIFICATE
-          tar -C artifacts -cf - . | /opt/homebrew/opt/openssl@3/bin/openssl cms -encrypt -binary -stream -aes256 -outform DER -out sheng-macos-27.cms recipient.pem
-          shasum -a 256 sheng-macos-27.cms > sheng-macos-27.cms.sha256
+          CERT
+          target=workspace/UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos
+          tar -C "$target" -cf - boot/boot.img payload/payload.img kernel/kernel.macho package.manifest.json |
+            /opt/homebrew/opt/openssl@3/bin/openssl cms -encrypt -binary -stream -aes256 -outform DER -out sheng-macos-27-nativemetal.cms recipient.pem
+          shasum -a 256 sheng-macos-27-nativemetal.cms > sheng-macos-27-nativemetal.cms.sha256
+
       - uses: actions/upload-artifact@v4
         with:
-          name: sheng-macos-dual-12g-encrypted
-          path: |
-            sheng-macos-27.cms
-            sheng-macos-27.cms.sha256
+          name: sheng-macos-27-nativemetal-encrypted
+          retention-days: 3
           compression-level: 0
-          retention-days: 7
-      - name: Seal failure logs
-        if: failure()
-        run: |
-          set -euo pipefail
-          mkdir failure-logs
-          target=UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos
-          if [ -d "$target/logs" ]; then cp -R "$target/logs" failure-logs/; fi
-          for log in "$target"/tree/build/adreno-metal-bridge/build-*.log; do
-            if [ -f "$log" ]; then cp "$log" failure-logs/; fi
-          done
-          cat > recipient.pem <<'CERTIFICATE'
-          -----BEGIN CERTIFICATE-----
-          MIIEGzCCAoOgAwIBAgIUXpL6XgTawbh1EIu89eSu18jHxdAwDQYJKoZIhvcNAQEL
-          BQAwHTEbMBkGA1UEAwwSc2hlbmctaVBhZE9TLWJ1aWxkMB4XDTI2MTExODAzNDYx
-          OVoXDTI3MDIxNjAzNDYxOVowHTEbMBkGA1UEAwwSc2hlbmctaVBhZE9TLWJ1aWxk
-          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA4JAT1fiEW8mYNAmuCc+5
-          gAWjLbIFxdmbTOqXn7QXfxPNxMfEw4ZN6Le1/9p5lZ1OQCRqbrZENH/YTh6MCiL+
-          lVWeyf24P72jgdet7iESnQL9gC9V5K8COWh9CIgDSuGOqy874zE7MP0F/0EEHaEr
-          yZHvmlUU7GVKq4CJxnlJbKIJzyXbKPZPN3MOA1kHGVbCxJ7wFVx6HfwPd3TzDJoR
-          Tx+GjK0peQSqm+taFNjqVB7dlV2/jRKTunK+sdXmra1q36mFMuJovqR1YBiGb2qn
-          VWV7zmGAnSM5tKHwtfeXQPO4o13MmRoq2UnBwoKFbNw6XTPdbQEUtcBXPi7E8hJV
-          dcWMmYDONA/Ul87Rn2IawKICLHs05fK/r/SMWibgksfAiF0/bdakWypW5FsOV2Jw
-          Ob2MdPblEMmtWIJgccuq6WQve2qcU60M+LoHvVh634T2oiTveQAL4ggogOTHhcfl
-          W5hoWbFxO8lryiS9srjQgoZ/CorkErQlj+QtGQKKOjuNAgMBAAGjUzBRMB0GA1Ud
-          DgQWBBTKYyS1a4BWnD+p14zq7V+p1h4QiTAfBgNVHSMEGDAWgBTKYyS1a4BWnD+p
-          14zq7V+p1h4QiTAPBgNVHRMBAf8EBTADAQH/MA0GCSqGSIb3DQEBCwUAA4IBgQBi
-          jjRo/U48ICWe+fNdniFqBqwwpnxj5y8pieWzmWqJsXeuimu+a3iy9kDKWZI6GiGc
-          pxCsQrcrxx3c2y3xQ02SSvNP1DDb0jexfu4GUVbJ0SHvkAs6ykZ8DbBaiyYPg5pz
-          y9XPwYonuxA3hpSO3+4oBnC24nC3wT1cqMHW66Jf2L0whlrKMRxHMUp4E5j0PChp
-          OSLAcrUCzKUitlXPpKYKeOWO5NaAGEPeb8N1fKJ7rXrNgPgENTRTVCTP9fRy4tuG
-          J3iJxhXRUE5GZhXOlkxRJg/dZO/AS+4fg2XMIKKPeqfDUPXFxBs+Fa+6oXhbJ6Eq
-          NvmRafWZw41q6whCZkJ9q6v8jFPrFWU4kNsq/UIrMxTqarYg7QMws3uRtgX7CQ7+
-          kN6+/FoAmIA5Hq+pD9MEv+Mi5/6Ktw6V3jzqYmoJrMfmIhMkhwvQzIU1iUXr+Ljk
-          C+PyDW5BiTlLrC57uUCJCzC8piMHO9h7mL1b7PbChp8uKD3rpEgJMRkxOeBkmAw=
-          -----END CERTIFICATE-----
-          CERTIFICATE
-          tar -C failure-logs -cf - . | /opt/homebrew/opt/openssl@3/bin/openssl cms -encrypt -binary -stream -aes256 -outform DER -out sheng-macos-failure.cms recipient.pem
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: sheng-macos-failure-encrypted
-          path: sheng-macos-failure.cms
-          compression-level: 0
-          retention-days: 7
-      - name: Save build inputs
-        if: always() && steps.build-images.outcome == 'success' && steps.build-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          key: sheng-macos27-build-v1-${{ runner.os }}-${{ github.run_id }}
+          if-no-files-found: error
           path: |
-            UniXNU/out/feeds
-            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/.cache/gpu-reference
-            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/.cache/mesa-work
-            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/build/adreno-metal-bridge
-            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/build/m2v-target
-            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/build/mesa-tu-macos27
-            device/drivers/Ath12kWifi/deps
-            device/.cache/firmware
-      - name: Save kernel compile records
-        if: always() && steps.build-images.outcome == 'success' && steps.kernel-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          key: ${{ steps.kernel-sdk.outputs.key }}-${{ github.run_id }}
-          path: |
-            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/xnu-inputs.json
-            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/.cache/xnu-work
-            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/.cache/fakeroot
-            UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/build/xnu
+            sheng-macos-27-nativemetal.cms
+            sheng-macos-27-nativemetal.cms.sha256
