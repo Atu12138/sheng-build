@@ -84,6 +84,11 @@ jobs:
               else:
                   out.append(line)
           p.write_text("".join(out))
+          nm = Path("workspace/NativeMetal/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm")
+          nms = nm.read_text()
+          old_fp = "- (MTLForwardProgressUsage)forwardProgressUsage { return (MTLForwardProgressUsage)0; }"
+          if old_fp in nms:
+              nm.write_text(nms.replace(old_fp, "- (NSUInteger)forwardProgressUsage { return 0; }", 1))
           PY
 
       - name: Prepare Wi-Fi sources and firmware
