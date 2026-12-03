@@ -93,12 +93,17 @@ jobs:
               "workspace/UniXNU-sheng/scripts/build-ath12k-wifi.py",
               "workspace/UniXNU-sheng/scripts/build-gop-legacy-display-27.py",
               "workspace/UniXNU/scripts/build-adreno740-accelerator.py",
+              "workspace/UniXNU/scripts/build-arm-driver.py",
           ]:
               rp = Path(rel)
               if rp.exists():
                   rs = rp.read_text()
                   rs = rs.replace("'-O2'", "'-Oz'").replace('"-O2"', '"-Oz"')
+                  rs = rs.replace("'-mkernel',", "'-mkernel', '-Oz',").replace('"-mkernel",', '"-mkernel", "-Oz",')
                   rp.write_text(rs)
+          cfg = Path("workspace/UniXNU-sheng/configs/sheng_macos_defconfig")
+          if cfg.exists() and "CONFIG_XNU_EXTRA_CFLAGS=" not in cfg.read_text():
+              cfg.write_text(cfg.read_text().rstrip() + '\nCONFIG_XNU_EXTRA_CFLAGS="-Os"\n')
           PY
 
       - name: Prepare Wi-Fi sources and firmware
