@@ -94,11 +94,14 @@ jobs:
               "workspace/UniXNU-sheng/scripts/build-gop-legacy-display-27.py",
               "workspace/UniXNU/scripts/build-adreno740-accelerator.py",
               "workspace/UniXNU/scripts/build-arm-driver.py",
+              "workspace/UniXNU/scripts/build-corecrypto-14.py",
+              "workspace/UniXNU-sheng/scripts/build-sheng-source-storage.py",
           ]:
               rp = Path(rel)
               if rp.exists():
                   rs = rp.read_text()
                   rs = rs.replace("'-O2'", "'-Oz'").replace('"-O2"', '"-Oz"')
+                  rs = rs.replace("'-Os'", "'-Oz'").replace('"-Os"', '"-Oz"')
                   rs = rs.replace("'-mkernel',", "'-mkernel', '-Oz',").replace('"-mkernel",', '"-mkernel", "-Oz",')
                   rp.write_text(rs)
           cfg = Path("workspace/UniXNU-sheng/configs/sheng_macos_defconfig")
