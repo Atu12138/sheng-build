@@ -241,6 +241,32 @@ jobs:
           fixture.write_text(json.dumps(symbols, indent=2) + '\n')
           print('Added verified iPadOS USB binding:', record['original'], record['native_symbol'])
           PY
+      - name: Confine iPadOS root and Data to ipados27
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import tomllib
+
+          header = Path('device/drivers/ShengUfs/RootLayout.h')
+          source = header.read_text()
+          for old, new in (
+              ('wanted[] = "userdata"', 'wanted[] = "ipados27"'),
+              ('partition named "userdata"', 'partition named "ipados27"'),
+              ('duplicate userdata partition', 'duplicate ipados27 partition'),
+              ('no userdata partition', 'no ipados27 partition'),
+              ('userdata first block read', 'ipados27 first block read'),
+          ):
+              assert source.count(old) == 1, old
+              source = source.replace(old, new, 1)
+          header.write_text(source)
+
+          board = Path('device/board.toml')
+          source = board.read_text()
+          assert source.count('data_gib = 215') == 1
+          source = source.replace('data_gib = 215', 'data_gib = 40', 1)
+          assert tomllib.loads(source)['payload']['runtime']['data_gib'] == 40
+          board.write_text(source)
+          PY
       - name: Build iPadOS 27.0.1
         working-directory: device
         env:
@@ -324,6 +350,7 @@ jobs:
           -----END CERTIFICATE-----
           CERT
           target=UniXNU/out/sheng/ipados-27.0.1-24A446/sheng_ipados27
+          python3 -c 'from pathlib import Path; import sys; k=Path(sys.argv[1]).read_bytes(); assert b"no ipados27 partition" in k and b"no userdata partition" not in k' "$target/kernel/kernel.macho"
           tar -C "$target" -cf - boot/boot.img payload/payload.img kernel/kernel.macho package.manifest.json runtime/data.dbr |
             /opt/homebrew/opt/openssl@3/bin/openssl cms -encrypt -binary -stream -aes256 -outform DER -out sheng-ipados-27.cms recipient.pem
           shasum -a 256 sheng-ipados-27.cms > sheng-ipados-27.cms.sha256
