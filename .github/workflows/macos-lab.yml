@@ -216,7 +216,19 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           NATIVE_METAL_DIR: ${{ github.workspace }}/workspace/NativeMetal
         run: |
-          scripts/package.sh --os macos-27 --uefi ../uefi-sheng
+          if ! scripts/package.sh --os macos-27 --uefi ../uefi-sheng; then
+            dmg="../UniXNU/out/ipsw/26C5035r/141-22233-021.dmg"
+            seed="../UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/runtime/data.dbr"
+            maker="../UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/scripts/make-macos-data-seed.py"
+            if [ -f "$dmg" ] && [ ! -f "$seed" ] && [ -f "$maker" ]; then
+              mkdir -p "$(dirname "$seed")"
+              sudo python3 "$maker" "$dmg" "$seed" --gib 40
+              sudo chown "$(id -u)" "$seed"
+              scripts/package.sh --os macos-27 --uefi ../uefi-sheng
+            else
+              exit 1
+            fi
+          fi
 
       - name: Verify dual-boot unixnu partition & root trust
         run: |
