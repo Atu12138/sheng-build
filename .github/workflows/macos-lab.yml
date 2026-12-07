@@ -157,7 +157,7 @@ jobs:
                   rp.write_text(rs)
           cfg = Path("workspace/UniXNU-sheng/configs/sheng_macos_defconfig")
           if cfg.exists() and "CONFIG_XNU_EXTRA_CFLAGS=" not in cfg.read_text():
-              cfg.write_text(cfg.read_text().rstrip() + '\nCONFIG_XNU_EXTRA_CFLAGS="-Oz -fno-inline-functions"\n')
+              cfg.write_text(cfg.read_text().rstrip() + '\nCONFIG_XNU_EXTRA_CFLAGS="-Oz"\n')
           print("Patched HuanMeng workspace for dual-boot unixnu (data_gib=40, gpu_backend=native).")
           PY
 
