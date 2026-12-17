@@ -138,6 +138,12 @@ jobs:
           nm_btext = nm_btext.replace("'-Wall', '-Wextra', '-Werror'", "'-Wall', '-Wextra', '-Wno-missing-field-initializers'")
           nm_builder.write_text(nm_btext)
 
+          # 0b. Upstream NativeMetal PR #74 calls a private Mesa helper ir3_nir_cap_icache_loop_unroll() absent from pinned Mesa
+          ir3p = Path("workspace/NativeMetal/cpp/air-to-nir/src/ir3_pipeline.cpp")
+          ir3t = ir3p.read_text()
+          if "ir3_nir_cap_icache_loop_unroll(nir);" in ir3t:
+              ir3p.write_text(ir3t.replace("ir3_nir_cap_icache_loop_unroll(nir);", "/* ir3_nir_cap_icache_loop_unroll(nir); */"))
+
           def replace_once(text: str, old: str, new: str) -> str:
               assert text.count(old) == 1, f"Expected 1 occurrence of {old!r}, found {text.count(old)}"
               return text.replace(old, new, 1)
