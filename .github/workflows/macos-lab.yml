@@ -1,4 +1,4 @@
-name: sheng macOS 27.3 NativeMetal Dual-Boot (huanmeng)
+name: sheng macOS 27.3 Upstream + NativeMetal Dual-Boot
 
 on:
   workflow_dispatch:
@@ -7,7 +7,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: macos-huanmeng-${{ github.ref }}
+  group: macos-upstream-nm-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -27,22 +27,60 @@ jobs:
             scripts/installed-root-policy.json
             scripts/import-installed-root-policy.py
 
-      - name: Check out unixnu-huanmeng workspace
+      - name: Check out latest upstream UniXNU
         uses: actions/checkout@v4
         with:
-          repository: zus12873/unixnu-huanmeng
-          path: workspace
+          repository: UniXNU/UniXNU
+          ref: main
+          path: workspace/UniXNU
+          submodules: recursive
 
-      - name: Restore all 18 synced repositories
-        working-directory: workspace
+      - name: Check out latest upstream UniXNU-sheng
+        uses: actions/checkout@v4
+        with:
+          repository: UniXNU/UniXNU-sheng
+          ref: main
+          path: workspace/UniXNU-sheng
+          submodules: recursive
+
+      - name: Check out latest upstream NativeMetal (PR #74 + #75 120Hz)
+        uses: actions/checkout@v4
+        with:
+          repository: UniXNU/NativeMetal
+          ref: main
+          path: workspace/NativeMetal
+
+      - name: Check out 12 GiB uefi-sheng
+        uses: actions/checkout@v4
+        with:
+          repository: zus12873/uefi-sheng
+          ref: huanmeng/main
+          path: workspace/uefi-sheng
+          submodules: recursive
+
+      - name: Fast-forward core driver submodules to latest upstream main
         run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path("manifest/repos-sync.json")
-          p.write_text(p.read_text().replace('"upstream_branch": "2077"', '"upstream_branch": "main"'))
-          PY
-          python3 scripts/sync-workspace.py --restore
-          python3 scripts/sync-workspace.py --verify
+          set -euo pipefail
+          for sub in \
+            workspace/UniXNU/drivers/Adreno740 \
+            workspace/UniXNU/drivers/ArmSmmu4K \
+            workspace/UniXNU/drivers/GopFramebuffer \
+            workspace/UniXNU/drivers/ArmCpu \
+            workspace/UniXNU/drivers/RamBlock \
+            workspace/UniXNU-sheng/drivers/ShengUfs \
+            workspace/UniXNU-sheng/drivers/Ath12kWifi; do
+            if [ -d "$sub" ]; then
+              echo "=== Updating $sub to origin/main ==="
+              git -C "$sub" fetch origin main --depth 1
+              git -C "$sub" checkout --detach FETCH_HEAD
+              git -C "$sub" log -1 --oneline
+            fi
+          done
+          echo "=== Key revisions ==="
+          for r in workspace/UniXNU workspace/UniXNU-sheng workspace/NativeMetal workspace/uefi-sheng; do
+            printf "%-28s " "$r"
+            git -C "$r" log -1 --oneline
+          done
 
       - name: Install build tools
         run: |
@@ -65,10 +103,11 @@ jobs:
           PYTHON
           rustup toolchain install 1.98.0 --profile minimal --component rust-src
 
-      - name: Patch dual-boot unixnu storage, platform seed, and prelink size
+      - name: Install NativeMetal plugin builder and patch dual-boot unixnu storage
         env:
           seed: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
         run: |
+          set -euo pipefail
           if ! [[ "$seed" =~ ^[0-9a-fA-F]{8}$ ]]; then
             echo 'Set the repository secret UNIXNU_UNIQUE_CHIP_ID (8 hex digits).' >&2
             exit 1
@@ -77,6 +116,12 @@ jobs:
           [build]
           unique_chip_id = "$seed"
           TOML
+
+          curl -fsSL \
+            https://raw.githubusercontent.com/zus12873/UniXNU/huanmeng/main/scripts/build-native-metal-plugin.py \
+            -o workspace/UniXNU/scripts/build-native-metal-plugin.py
+          chmod +x workspace/UniXNU/scripts/build-native-metal-plugin.py
+
           python3 - <<'PY'
           from pathlib import Path
           import tomllib
@@ -85,14 +130,63 @@ jobs:
               assert text.count(old) == 1, f"Expected 1 occurrence of {old!r}, found {text.count(old)}"
               return text.replace(old, new, 1)
 
-          # 1. Confine macOS root/Data/log to dedicated GPT partition "unixnu" (data_gib=40 fits 64-85 GiB partition)
+          # 1. Enable NativeMetal backend and confine Data seed to 40 GiB in dedicated "unixnu" partition
           board = Path("workspace/UniXNU-sheng/board.toml")
-          bt = replace_once(board.read_text(), '"data_gib" = 210', '"data_gib" = 40')
+          bt = replace_once(board.read_text(), '"data_gib" = 210', '"data_gib" = 40\n"gpu_backend" = "native"')
           parsed = tomllib.loads(bt)
           assert parsed["os_overrides"]["macos-27.3-26C5035r"]["payload"]["runtime"]["data_gib"] == 40
           assert parsed["os_overrides"]["macos-27.3-26C5035r"]["payload"]["runtime"]["gpu_backend"] == "native"
           board.write_text(bt)
 
+          # 2. Wire build_native_plugin() into upstream build-boot-runtime.py
+          bbr = Path("workspace/UniXNU/scripts/build-boot-runtime.py")
+          bbr_text = bbr.read_text()
+          if "def build_native_plugin(" not in bbr_text:
+              bbr_text = replace_once(
+                  bbr_text,
+                  "def build_plugin(target):",
+                  (
+                      "def build_native_plugin():\n"
+                      "    out_dir = ROOT / 'build/native-metal-plugin-macos27'\n"
+                      "    script('build-native-metal-plugin.py', '--out', out_dir / 'NativeAdrenoMetal.bundle')\n"
+                      "    return out_dir\n\n\n"
+                      "def build_plugin(target):"
+                  ),
+              )
+              bbr_text = replace_once(
+                  bbr_text,
+                  "                if addon is None and want_addon:\n"
+                  "                    prime_list = make_prime_list(request, work, mount) if request['target'] == 'macos27' else None\n"
+                  "                    plugin = build_plugin(request['target'])",
+                  "                if addon is None and want_addon:\n"
+                  "                    gpu_backend = request.get('gpu_backend') or 'm2v'\n"
+                  "                    prime_list = make_prime_list(request, work, mount) if (request['target'] == 'macos27' and gpu_backend == 'm2v') else None\n"
+                  "                    plugin = build_native_plugin() if (request['target'] == 'macos27' and gpu_backend == 'native') else build_plugin(request['target'])",
+              )
+              bbr_text = replace_once(
+                  bbr_text,
+                  "                    if request['target'] == 'macos27':\n"
+                  "                        extra += ['--prefix', 'GPUBundles']",
+                  "                    if request['target'] == 'macos27':\n"
+                  "                        extra += ['--prefix', 'GPUBundles']\n"
+                  "                        if gpu_backend == 'native':\n"
+                  "                            extra += ['--allow-no-shader-cache']",
+              )
+          # Skip optional fpcsheng.mbn if absent on CI runner
+          lines = bbr_text.splitlines(True)
+          out = []
+          for line in lines:
+              if "addon = build_fingerprint_runtime(request, addon, work, out)" in line:
+                  indent = line[:len(line) - len(line.lstrip())]
+                  out.append(f"{indent}if Path(request['device'], '.cache/firmware/qcom/sm8550/sheng/fpcsheng.mbn').is_file():\n")
+                  out.append(f"{indent}    {line.lstrip()}")
+                  out.append(f"{indent}else:\n")
+                  out.append(f"{indent}    print('Skipping optional fingerprint runtime (fpcsheng.mbn not present)')\n")
+              else:
+                  out.append(line)
+          bbr.write_text("".join(out))
+
+          # 3. Confine macOS storage to dedicated GPT partition "unixnu"
           header = Path("workspace/UniXNU-sheng/drivers/ShengUfs/RootLayout.h")
           ht = header.read_text()
           for old, new in (
@@ -117,28 +211,6 @@ jobs:
                   dt = dt.replace(msg, msg.replace("userdata", "unixnu"))
           driver.write_text(dt)
 
-          # 2. Skip optional fpcsheng.mbn if absent on CI runner
-          p = Path("workspace/UniXNU/scripts/build-boot-runtime.py")
-          lines = p.read_text().splitlines(True)
-          out = []
-          for line in lines:
-              if "addon = build_fingerprint_runtime(request, addon, work, out)" in line:
-                  indent = line[:len(line) - len(line.lstrip())]
-                  out.append(f"{indent}if Path(request['device'], '.cache/firmware/qcom/sm8550/sheng/fpcsheng.mbn').is_file():\n")
-                  out.append(f"{indent}    {line.lstrip()}")
-                  out.append(f"{indent}else:\n")
-                  out.append(f"{indent}    print('Skipping optional fingerprint runtime (fpcsheng.mbn not present)')\n")
-              else:
-                  out.append(line)
-          p.write_text("".join(out))
-
-          # 3. Xcode 26.6 SDK compatibility for NativeAdrenoMetalV2
-          nm = Path("workspace/NativeMetal/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm")
-          nms = nm.read_text()
-          old_fp = "- (MTLForwardProgressUsage)forwardProgressUsage { return (MTLForwardProgressUsage)0; }"
-          if old_fp in nms:
-              nm.write_text(nms.replace(old_fp, "- (NSUInteger)forwardProgressUsage { return 0; }", 1))
-
           # 4. Shrink __TEXT.__cstring (__FILE__ paths) with -ffile-prefix-map so native __TEXT fits in __PRELINK_TEXT hole
           ws_root = str(Path("workspace").resolve())
           tree_root = f"{ws_root}/UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree"
@@ -160,7 +232,7 @@ jobs:
           cfg = Path("workspace/UniXNU-sheng/configs/sheng_macos_defconfig")
           if cfg.exists() and "CONFIG_XNU_EXTRA_CFLAGS=" not in cfg.read_text():
               cfg.write_text(cfg.read_text().rstrip() + f'\nCONFIG_XNU_EXTRA_CFLAGS="{fmap_flags}"\n')
-          print("Patched HuanMeng workspace for dual-boot unixnu (data_gib=40, gpu_backend=native).")
+          print("Patched upstream UniXNU + NativeMetal workspace for dual-boot unixnu (data_gib=40, gpu_backend=native).")
           PY
 
       - name: Prepare Wi-Fi sources and firmware
@@ -211,7 +283,7 @@ jobs:
             sudo chown "$(id -u)" "$seed"
           fi
 
-      - name: Build macOS 27.3 with HuanMeng NativeMetal
+      - name: Build macOS 27.3 with latest Upstream + NativeMetal
         working-directory: workspace/UniXNU-sheng
         env:
           UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
@@ -280,15 +352,15 @@ jobs:
           target=workspace/UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos
           cp "$target/boot/boot.img" "$target/boot/boot.json" "$target/payload/payload.img" "$target/kernel/kernel.macho" "$target/package.manifest.json" "$target/runtime/data.dbr" artifacts/
           tar -C artifacts -cf - . |
-            /opt/homebrew/opt/openssl@3/bin/openssl cms -encrypt -binary -stream -aes256 -outform DER -out sheng-macos-27-huanmeng-dual.cms recipient.pem
-          shasum -a 256 sheng-macos-27-huanmeng-dual.cms > sheng-macos-27-huanmeng-dual.cms.sha256
+            /opt/homebrew/opt/openssl@3/bin/openssl cms -encrypt -binary -stream -aes256 -outform DER -out sheng-macos-27-upstream-nm-dual.cms recipient.pem
+          shasum -a 256 sheng-macos-27-upstream-nm-dual.cms > sheng-macos-27-upstream-nm-dual.cms.sha256
 
       - uses: actions/upload-artifact@v4
         with:
-          name: sheng-macos-27-huanmeng-dual-encrypted
+          name: sheng-macos-27-upstream-nm-dual-encrypted
           retention-days: 5
           compression-level: 0
           if-no-files-found: error
           path: |
-            sheng-macos-27-huanmeng-dual.cms
-            sheng-macos-27-huanmeng-dual.cms.sha256
+            sheng-macos-27-upstream-nm-dual.cms
+            sheng-macos-27-upstream-nm-dual.cms.sha256
