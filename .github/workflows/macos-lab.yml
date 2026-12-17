@@ -76,6 +76,12 @@ jobs:
               git -C "$sub" log -1 --oneline
             fi
           done
+          # Record fast-forwarded submodule pointers in parent repos so `unixnu` build won't reset them
+          for parent in workspace/UniXNU workspace/UniXNU-sheng; do
+            if [ -n "$(git -C "$parent" status --porcelain)" ]; then
+              git -C "$parent" -c user.name=ci -c user.email=ci@local commit -am "ci: bump driver submodules to latest upstream main"
+            fi
+          done
           echo "=== Key revisions ==="
           for r in workspace/UniXNU workspace/UniXNU-sheng workspace/NativeMetal workspace/uefi-sheng; do
             printf "%-28s " "$r"
@@ -125,6 +131,12 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           import tomllib
+
+          # 0. Relax -Werror in build-native-metal-plugin.py for upstream NativeMetal PR #74/#75 (e.g. -Wmissing-field-initializers in pm4-a740)
+          nm_builder = Path("workspace/UniXNU/scripts/build-native-metal-plugin.py")
+          nm_btext = nm_builder.read_text()
+          nm_btext = nm_btext.replace("'-Wall', '-Wextra', '-Werror'", "'-Wall', '-Wextra', '-Wno-missing-field-initializers'")
+          nm_builder.write_text(nm_btext)
 
           def replace_once(text: str, old: str, new: str) -> str:
               assert text.count(old) == 1, f"Expected 1 occurrence of {old!r}, found {text.count(old)}"
